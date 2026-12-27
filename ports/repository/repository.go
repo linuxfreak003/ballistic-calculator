@@ -25,4 +25,13 @@ type Repository interface {
 	CreateScenario(context.Context, *Scenario) (int64, error)
 	ListScenarios(context.Context, *ListRequest) ([]*Scenario, *ListResponse, error)
 	GetScenario(context.Context, int64) (*Scenario, error)
+	GetScenarioDetails(context.Context, int64) (*ScenarioDetails, error)
+}
+
+// ScenarioDetails bundles a Scenario with its associated Rifle, Environment, and Load.
+type ScenarioDetails struct {
+	Scenario    *Scenario
+	Rifle       *Rifle
+	Environment *Environment
+	Load        *Load
 }

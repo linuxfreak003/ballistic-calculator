@@ -66,8 +66,7 @@ func RunEndPoint(address string, opts ...runtime.ServeMuxOption) error {
 	}
 
 	log.Printf("Listening on %v", address)
-	http.ListenAndServe(address, allowCORS(mux))
-	return nil
+	return http.ListenAndServe(address, allowCORS(mux))
 }
 
 func main() {
