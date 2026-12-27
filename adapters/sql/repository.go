@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	ports "github.com/linuxfreak003/ballistic-calculator/ports/repository"
 
@@ -83,8 +84,33 @@ func (r *repo) CreateLoad(ctx context.Context, load *ports.Load) (int64, error) 
 	return id, nil
 }
 
+const (
+	defaultPageSize = 50
+	maxPageSize     = 1000
+)
+
+func parsePagination(req *ports.ListRequest) (limit uint32, offset uint64, err error) {
+	limit = req.GetPageSize()
+	if limit == 0 {
+		limit = defaultPageSize
+	} else if limit > maxPageSize {
+		limit = maxPageSize
+	}
+	if token := req.GetPageToken(); token != "" {
+		offset, err = strconv.ParseUint(token, 10, 64)
+		if err != nil {
+			return 0, 0, fmt.Errorf("invalid page token: %w", err)
+		}
+	}
+	return limit, offset, nil
+}
+
 // ListLoads ...
-func (r *repo) ListLoads(ctx context.Context, req *ports.ListRequest) (loads []*ports.Load, res *ports.ListResponse, err error) {
+func (r *repo) ListLoads(ctx context.Context, req *ports.ListRequest) ([]*ports.Load, *ports.ListResponse, error) {
+	limit, offset, err := parsePagination(req)
+	if err != nil {
+		return nil, nil, err
+	}
 	query := `SELECT
 		id,
 		bullet_caliber,
@@ -94,12 +120,16 @@ func (r *repo) ListLoads(ctx context.Context, req *ports.ListRequest) (loads []*
 		bullet_length,
 		muzzle_velocity,
 		name
-		FROM loads;`
-	rows, err := r.db.QueryContext(ctx, query)
+		FROM loads
+		ORDER BY id
+		LIMIT ? OFFSET ?;`
+	rows, err := r.db.QueryContext(ctx, query, limit+1, offset)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer rows.Close()
 
+	var loads []*ports.Load
 	for rows.Next() {
 		load := &ports.Load{
 			Bullet: &ports.Bullet{
@@ -120,7 +150,15 @@ func (r *repo) ListLoads(ctx context.Context, req *ports.ListRequest) (loads []*
 		}
 		loads = append(loads, load)
 	}
-	return
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	res := &ports.ListResponse{}
+	if len(loads) > int(limit) {
+		loads = loads[:limit]
+		res.NextPageToken = strconv.FormatUint(offset+uint64(limit), 10)
+	}
+	return loads, res, nil
 }
 
 // GetLoad ...
@@ -184,6 +222,10 @@ func (r *repo) CreateRifle(ctx context.Context, in *ports.Rifle) (int64, error) 
 
 // ListRifles ...
 func (r *repo) ListRifles(ctx context.Context, req *ports.ListRequest) ([]*ports.Rifle, *ports.ListResponse, error) {
+	limit, offset, err := parsePagination(req)
+	if err != nil {
+		return nil, nil, err
+	}
 	query := `SELECT
 		id,
 		name,
@@ -191,25 +233,39 @@ func (r *repo) ListRifles(ctx context.Context, req *ports.ListRequest) ([]*ports
 		barrel_twist,
 		twist_direction_left,
 		zero_range
-	FROM rifles;`
+	FROM rifles
+	ORDER BY id
+	LIMIT ? OFFSET ?;`
 	rifles := []*ports.Rifle{}
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, limit+1, offset)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not execute query: %v", err)
 	}
+	defer rows.Close()
+
 	for rows.Next() {
 		rifle := &ports.Rifle{}
-		rows.Scan(
+		if err := rows.Scan(
 			&rifle.RifleId,
 			&rifle.Name,
 			&rifle.SightHeight,
 			&rifle.BarrelTwist,
 			&rifle.TwistDirectionLeft,
 			&rifle.ZeroRange,
-		)
+		); err != nil {
+			return nil, nil, fmt.Errorf("could not scan rifle: %v", err)
+		}
 		rifles = append(rifles, rifle)
 	}
-	return rifles, nil, nil
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("rows error: %v", err)
+	}
+	res := &ports.ListResponse{}
+	if len(rifles) > int(limit) {
+		rifles = rifles[:limit]
+		res.NextPageToken = strconv.FormatUint(offset+uint64(limit), 10)
+	}
+	return rifles, res, nil
 }
 
 // GetRifle ...
@@ -276,6 +332,10 @@ func (r *repo) CreateEnvironment(ctx context.Context, in *ports.Environment) (in
 
 // ListEnvironments ...
 func (r *repo) ListEnvironments(ctx context.Context, req *ports.ListRequest) ([]*ports.Environment, *ports.ListResponse, error) {
+	limit, offset, err := parsePagination(req)
+	if err != nil {
+		return nil, nil, err
+	}
 	query := `SELECT
 		id,
 		temperature,
@@ -288,15 +348,19 @@ func (r *repo) ListEnvironments(ctx context.Context, req *ports.ListRequest) ([]
 		latitude,
 		azimuth,
 		name
-	FROM environments;`
+	FROM environments
+	ORDER BY id
+	LIMIT ? OFFSET ?;`
 	environments := []*ports.Environment{}
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, limit+1, offset)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not execute query: %v", err)
 	}
+	defer rows.Close()
+
 	for rows.Next() {
 		env := &ports.Environment{}
-		rows.Scan(
+		if err := rows.Scan(
 			&env.EnvironmentId,
 			&env.Temperature,
 			&env.Altitude,
@@ -308,10 +372,20 @@ func (r *repo) ListEnvironments(ctx context.Context, req *ports.ListRequest) ([]
 			&env.Latitude,
 			&env.Azimuth,
 			&env.Name,
-		)
+		); err != nil {
+			return nil, nil, fmt.Errorf("could not scan environment: %v", err)
+		}
 		environments = append(environments, env)
 	}
-	return environments, nil, nil
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("rows error: %v", err)
+	}
+	res := &ports.ListResponse{}
+	if len(environments) > int(limit) {
+		environments = environments[:limit]
+		res.NextPageToken = strconv.FormatUint(offset+uint64(limit), 10)
+	}
+	return environments, res, nil
 }
 
 // GetEnvironment ...
@@ -376,30 +450,48 @@ func (r *repo) CreateScenario(ctx context.Context, in *ports.Scenario) (int64, e
 
 // ListScenarios ...
 func (r *repo) ListScenarios(ctx context.Context, req *ports.ListRequest) ([]*ports.Scenario, *ports.ListResponse, error) {
+	limit, offset, err := parsePagination(req)
+	if err != nil {
+		return nil, nil, err
+	}
 	query := `SELECT
 		id,
 		name,
 		environment_id,
 		rifle_id,
 		load_id
-	FROM scenarios;`
+	FROM scenarios
+	ORDER BY id
+	LIMIT ? OFFSET ?;`
 	scenarios := []*ports.Scenario{}
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, limit+1, offset)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not execute query: %v", err)
 	}
+	defer rows.Close()
+
 	for rows.Next() {
 		s := &ports.Scenario{}
-		rows.Scan(
+		if err := rows.Scan(
 			&s.ScenarioId,
 			&s.Name,
 			&s.EnvironmentId,
 			&s.RifleId,
 			&s.LoadId,
-		)
+		); err != nil {
+			return nil, nil, fmt.Errorf("could not scan scenario: %v", err)
+		}
 		scenarios = append(scenarios, s)
 	}
-	return scenarios, nil, nil
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("rows error: %v", err)
+	}
+	res := &ports.ListResponse{}
+	if len(scenarios) > int(limit) {
+		scenarios = scenarios[:limit]
+		res.NextPageToken = strconv.FormatUint(offset+uint64(limit), 10)
+	}
+	return scenarios, res, nil
 }
 
 // GetScenario ...
@@ -425,4 +517,43 @@ func (r *repo) GetScenario(ctx context.Context, id int64) (*ports.Scenario, erro
 	}
 
 	return s, nil
+}
+
+// GetScenarioDetails fetches a Scenario and its associated Rifle, Environment, and Load in a single JOIN query.
+func (r *repo) GetScenarioDetails(ctx context.Context, id int64) (*ports.ScenarioDetails, error) {
+	query := `SELECT
+		s.id, s.name, s.environment_id, s.rifle_id, s.load_id,
+		rf.id, rf.name, rf.sight_height, rf.barrel_twist, rf.twist_direction_left, rf.zero_range,
+		e.id, e.temperature, e.altitude, e.pressure, e.humidity, e.wind_angle, e.wind_speed, e.pressure_is_absolute, e.latitude, e.azimuth, e.name,
+		l.id, l.bullet_caliber, l.bullet_weight, l.bullet_bc_value, l.bullet_bc_drag_func, l.bullet_length, l.muzzle_velocity, l.name
+	FROM scenarios s
+	JOIN rifles rf ON s.rifle_id = rf.id
+	JOIN environments e ON s.environment_id = e.id
+	JOIN loads l ON s.load_id = l.id
+	WHERE s.id = ?;`
+
+	s := &ports.Scenario{}
+	rf := &ports.Rifle{}
+	e := &ports.Environment{}
+	l := &ports.Load{
+		Bullet: &ports.Bullet{
+			BC: &ports.Coefficient{},
+		},
+	}
+
+	if err := r.db.QueryRowContext(ctx, query, id).Scan(
+		&s.ScenarioId, &s.Name, &s.EnvironmentId, &s.RifleId, &s.LoadId,
+		&rf.RifleId, &rf.Name, &rf.SightHeight, &rf.BarrelTwist, &rf.TwistDirectionLeft, &rf.ZeroRange,
+		&e.EnvironmentId, &e.Temperature, &e.Altitude, &e.Pressure, &e.Humidity, &e.WindAngle, &e.WindSpeed, &e.PressureIsAbsolute, &e.Latitude, &e.Azimuth, &e.Name,
+		&l.LoadId, &l.Bullet.Caliber, &l.Bullet.Weight, &l.Bullet.BC.Value, &l.Bullet.BC.DragFunc, &l.Bullet.Length, &l.MuzzleVelocity, &l.Name,
+	); err != nil {
+		return nil, fmt.Errorf("could not get scenario details: %v", err)
+	}
+
+	return &ports.ScenarioDetails{
+		Scenario:    s,
+		Rifle:       rf,
+		Environment: e,
+		Load:        l,
+	}, nil
 }

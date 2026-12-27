@@ -29,5 +29,7 @@ func main() {
 	pb.RegisterBallisticServiceServer(grpcServer, protoService)
 
 	log.Printf("server listening at %v", lis.Addr())
-	grpcServer.Serve(lis)
+	if err := grpcServer.Serve(lis); err != nil {
+		log.Fatalf("failed to serve: %v", err)
+	}
 }
